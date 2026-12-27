@@ -1,0 +1,123 @@
+name: vn-legal-data-platform
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: dp-postgres
+    environment:
+      POSTGRES_DB: ${PG_DB:-legal_platform}
+      POSTGRES_USER: ${PG_USER:-legal}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-legal_dev_pw}
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=384MB"
+      - "-c"
+      - "work_mem=32MB"
+      - "-c"
+      - "maintenance_work_mem=256MB"
+      - "-c"
+      - "effective_cache_size=1024MB"
+      - "-c"
+      - "max_connections=120"
+    ports:
+      - "${PG_PORT:-5432}:5432"
+    volumes:
+      - dp_pgdata:/var/lib/postgresql/data
+      - ./sql:/docker-entrypoint-initdb.d:ro
+    shm_size: 256m
+    mem_limit: 1536m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-legal} -d ${PG_DB:-legal_platform}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - dp_net
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: dp-minio
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin_pw}
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - dp_miniodata:/data
+    mem_limit: 512m
+    networks:
+      - dp_net
+
+  opensearch:
+    image: opensearchproject/opensearch:2.18.0
+    container_name: dp-opensearch
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
+      bootstrap.memory_lock: "false"
+    ports:
+      - "${OPENSEARCH_PORT:-9200}:9200"
+    volumes:
+      - dp_osdata:/usr/share/opensearch/data
+    mem_limit: 1200m
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 25s
+    networks:
+      - dp_net
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    container_name: dp-qdrant
+    ports:
+      - "${QDRANT_HTTP_PORT:-6333}:6333"
+      - "${QDRANT_GRPC_PORT:-6334}:6334"
+    volumes:
+      - dp_qdrantdata:/qdrant/storage
+    mem_limit: 1024m
+    networks:
+      - dp_net
+
+  neo4j:
+    image: neo4j:5.26-community
+    container_name: dp-neo4j
+    profiles: ["graph"]
+    environment:
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-legal_neo4j_pw}
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+    ports:
+      - "${NEO4J_HTTP_PORT:-7474}:7474"
+      - "${NEO4J_BOLT_PORT:-7687}:7687"
+    volumes:
+      - dp_neo4jdata:/data
+    mem_limit: 896m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:7474 >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    networks:
+      - dp_net
+
+networks:
+  dp_net:
+    name: dp_net
+    driver: bridge
+
+volumes:
+  dp_pgdata:
+  dp_miniodata:
+  dp_osdata:
+  dp_qdrantdata:
+  dp_neo4jdata:
